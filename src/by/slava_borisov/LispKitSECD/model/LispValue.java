@@ -132,8 +132,7 @@ public class LispValue {
 
         while (!current.isNil()) {
             if (!current.isCons()) {
-                throw new IllegalArgumentException(
-                        "Ожидался корректный список LispKit");
+                throw new IllegalArgumentException("Ожидался корректный список LispKit");
             }
 
             result.add(current.head);
@@ -143,10 +142,12 @@ public class LispValue {
         return result;
     }
 
+    // Формирование строкового представления списка или точечной пары
     private String formatCons() {
         StringBuilder result = new StringBuilder("(");
         LispValue current = this;
 
+        // Последовательный обход CONS-ячеек списка
         while (current.isCons()) {
             result.append(current.head);
             current = current.tail;
@@ -156,6 +157,7 @@ public class LispValue {
             }
         }
 
+        // Если хвост не является NIL, выводим точечную пару
         if (!current.isNil()) {
             result.append(" . ").append(current);
         }

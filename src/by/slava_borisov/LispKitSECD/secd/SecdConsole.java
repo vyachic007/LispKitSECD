@@ -35,8 +35,7 @@ public class SecdConsole {
                      | IllegalStateException
                      | ArithmeticException exception) {
 
-                System.out.println(
-                        "\nОшибка: " + exception.getMessage());
+                System.out.println("\nОшибка: " + exception.getMessage());
             }
         }
 
