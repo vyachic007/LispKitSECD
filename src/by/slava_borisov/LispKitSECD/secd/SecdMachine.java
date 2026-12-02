@@ -15,21 +15,21 @@ public class SecdMachine {
 
     private final Ast ast = new Ast();
 
-    // Четыре регистра SECD-машины
-    private Deque<LispValue> s;    // Стек вычислений
-    private SecdEnvironment e;     // Окружение переменных
-    private List<Integer> c;       // Список команд
-    private Deque<DumpFrame> d;     // Хранилище предыдущих состояний
+    private Deque<LispValue> s;    //стек значений
+    private SecdEnvironment e;    //окружение
+    private List<Integer> c;       //список команд
+    private Deque<DumpFrame> d;    //стек сохранённых состояний
 
+    //общий тип для хранения JoinFrame и ReturnFrame в стеке D
     private interface DumpFrame {
     }
 
-    // Сохранение оставшихся команд при условном переходе
-    private record JoinFrame(List<Integer> control
-    ) implements DumpFrame {
+    //record — сокращённая запись класса с конструктором и геттерами
+    //хранит команды C для возврата после SEL
+    private record JoinFrame(List<Integer> control) implements DumpFrame {
     }
 
-    // Сохранение регистров при вызове функции
+    // S, E и C для возврата из функции
     private record ReturnFrame(
             Deque<LispValue> stack,
             SecdEnvironment environment,
@@ -37,7 +37,7 @@ public class SecdMachine {
     ) implements DumpFrame {
     }
 
-    ///ВЫПОЛЕНИЕ
+    ///ВЫПОЛНЕНИЕ
     public LispValue execute(String input) {
         int root = ast.parse(input);
 
@@ -50,7 +50,7 @@ public class SecdMachine {
 
         printState(step, "Начальное состояние");
 
-        // Последовательное выполнение команд регистра C
+        //C по очереди
         while (!c.isEmpty()) {
             String command = ast.getAtom(c.get(0)).toUpperCase(Locale.ROOT);
 
@@ -59,33 +59,29 @@ public class SecdMachine {
                     throw new IllegalStateException("STOP: стек не содержит результата");
                 }
 
-                // Вывод конечного состояния машины и возврат результата с вершины стека
                 printState(++step, command);
 
                 return s.peek();
             }
 
-            c = c.subList(1, c.size()); //удаляем 1 команду
+            //убираем текущую команду из C
+            c = c.subList(1, c.size());
 
             switch (command) {
-                //в стек команду
+
+                //загрузка константы в стек S
                 case "LDC" -> s.push(readValue(nextOperand()));
 
-                // Загрузка значения переменной из окружения E в стек S
+                //загрузка переменной из E в S
                 case "LD" -> loadVariable();
 
-                // Арифметические операции
                 case "ADD" -> arithmetic(BigInteger::add);
                 case "SUB" -> arithmetic(BigInteger::subtract);
                 case "MUL" -> arithmetic(BigInteger::multiply);
+                case "DIVE" -> arithmetic(BigInteger::divide);
+                case "REM" -> arithmetic(BigInteger::remainder);
 
-                case "DIVE" -> arithmetic(
-                        (a, b) -> a.divide(nonZero(b)));
-
-                case "REM" -> arithmetic(
-                        (a, b) -> a.remainder(nonZero(b)));
-
-                // Операции сравнения
+                //сравнение
                 case "EQ" -> {
                     LispValue right = pop();
                     LispValue left = pop();
@@ -93,6 +89,7 @@ public class SecdMachine {
                     s.push(booleanValue(equal(left, right)));
                 }
 
+                //<=
                 case "LEQ" -> {
                     BigInteger right = requireNumber(pop());
                     BigInteger left = requireNumber(pop());
@@ -100,7 +97,7 @@ public class SecdMachine {
                     s.push(booleanValue(left.compareTo(right) <= 0));
                 }
 
-                // Создание CONS-ячейки из двух значений стека
+                //создание пары из двух значений стека
                 case "CONS" -> {
                     LispValue head = pop();
                     LispValue tail = pop();
@@ -109,27 +106,27 @@ public class SecdMachine {
                 }
 
                 case "CAR" -> s.push(requireCons(pop()).getHead());
-
                 case "CDR" -> s.push(requireCons(pop()).getTail());
 
                 case "ATOM" -> s.push(booleanValue(pop().isAtom()));
 
-                // Условное ветвление
+                //выбор ветви и возврат из неё
                 case "SEL" -> select();
                 case "JOIN" -> join();
 
-                // Создание замыкания функции и помещение его в стек S
+                //замыкания
                 case "LDF" -> loadFunction();
 
-                // Вызов функции с сохранением текущего состояния машины
+                //вызов ф-ции
                 case "AP" -> apply(false);
 
-                // Возврат из функции и восстановление предыдущего состояния машины
+                //возврат из ф-ции
                 case "RTN" -> returnFromFunction();
 
-                // Создание временного окружения и рекурсивный вызов
+                //создание временного ок-я
                 case "DUM" -> e = e.dummy();
 
+                //вызов с рекурсивным окружением
                 case "RAP" -> apply(true);
 
                 default -> throw new IllegalArgumentException("Неизвестная команда SECD: " + command);
@@ -138,11 +135,10 @@ public class SecdMachine {
             printState(++step, command);
         }
 
-        throw new IllegalStateException(
-                "Программа завершилась без команды STOP");
+        throw new IllegalStateException("Программа завершилась без команды STOP");
     }
 
-    // Извлечение следующего операнда из регистра C
+    ///Извлечение следующего операнда из C
     private int nextOperand() {
         if (c.isEmpty()) {
             throw new IllegalArgumentException("Отсутствует операнд команды");
@@ -155,7 +151,7 @@ public class SecdMachine {
         return operand;
     }
 
-    // Извлечение значения с вершины стека S
+    ///Извлечение значения из стека S
     private LispValue pop() {
         if (s.isEmpty()) {
             throw new IllegalStateException("Недостаточно значений в стеке S");
@@ -164,34 +160,30 @@ public class SecdMachine {
         return s.pop();
     }
 
-    /// Преобразование узлов AST в значения SECD-машины
+    ///Преобразование узлов AST в значения SECD-машины
     private LispValue readValue(int address) {
         if (address == Ast.NIL) {
             return LispValue.nil();
         }
 
-        // Если ячейка является атомом, определяем тип значения
+        //если это атом, определяем его тип
         if (ast.isAtom(address)) {
             String value = ast.getAtom(address);
 
-            // Обработка пустого списка, записанного как NIL
             if (value.equalsIgnoreCase("NIL")) {
                 return LispValue.nil();
             }
 
-            //строка в число
+            //преобразуем строку в число
             if (value.matches("-?\\d+")) {
                 return LispValue.number(new BigInteger(value));
             }
 
-            // Преобразование логических значений к виду T или F
-            if (value.equalsIgnoreCase("T")
-                    || value.equalsIgnoreCase("F")) {
-                return LispValue.symbol(
-                        value.toUpperCase(Locale.ROOT));
+            //приводим логические значения к T или F
+            if (value.equalsIgnoreCase("T") || value.equalsIgnoreCase("F")) {
+                return LispValue.symbol(value.toUpperCase(Locale.ROOT));
             }
 
-            // Остальные атомы представляются как символы
             return LispValue.symbol(value);
         }
 
@@ -199,18 +191,15 @@ public class SecdMachine {
 
         LispValue result = LispValue.nil();
 
-        // Рекурсивное преобразование элементов и построение списка справа налево
+        //собираем список справа налево через CONS
         for (int i = elements.size() - 1; i >= 0; i--) {
-            result = LispValue.cons(
-                    readValue(elements.get(i)),
-                    result);
+            result = LispValue.cons(readValue(elements.get(i)), result);
         }
 
         return result;
     }
 
-
-    /// LD: загрузка значения переменной из окружения E в стек S
+    ///LD: загрузка переменной из окружения E в стек S
     private void loadVariable() {
         List<Integer> indexes = ast.getElements(nextOperand());
 
@@ -218,13 +207,14 @@ public class SecdMachine {
             throw new IllegalArgumentException("LD: ожидается индексная пара (b m)");
         }
 
-        int b = readIndex(indexes.get(0)); // Номер подсписка окружения
-        int m = readIndex(indexes.get(1)); // Позиция значения в подсписке
+        int b = readIndex(indexes.get(0)); //номер подсписка
+        int m = readIndex(indexes.get(1)); //номер элемента
 
-        // Получение значения из окружения E и помещение его в стек S
         s.push(e.lookup(b, m));
     }
 
+
+    ///Преобразование индекса окружения в число
     private int readIndex(int address) {
         try {
             return Integer.parseInt(ast.getAtom(address));
@@ -233,16 +223,19 @@ public class SecdMachine {
         }
     }
 
-    // Выполнение арифметической операции над двумя значениями стека
+
+    ///Выполнение арифметической операции
     private void arithmetic(BiFunction<BigInteger, BigInteger, BigInteger> operation) {
-        //правый и левый из СТЕКА
+
+        //достаём два числа из стека
         BigInteger right = requireNumber(pop());
         BigInteger left = requireNumber(pop());
 
-        //вып операцию и снова в стек
+        //выполняем переданную операцию и кладём результат в стек
         s.push(LispValue.number(operation.apply(left, right)));
     }
 
+    ///Получение числового значения
     private BigInteger requireNumber(LispValue value) {
         if (!value.isNumber()) {
             throw new IllegalArgumentException("Ожидалось число, получено: " + value);
@@ -251,14 +244,7 @@ public class SecdMachine {
         return value.getNumber();
     }
 
-    private BigInteger nonZero(BigInteger value) {
-        if (value.signum() == 0) {
-            throw new ArithmeticException("Деление на ноль");
-        }
-
-        return value;
-    }
-
+    ///Проверка, является ли значение CONS-ячейкой
     private LispValue requireCons(LispValue value) {
         if (!value.isCons()) {
             throw new IllegalArgumentException("Ожидалась CONS-ячейка, получено: " + value);
@@ -267,15 +253,14 @@ public class SecdMachine {
         return value;
     }
 
+    ///Преобразование логического значения в T или F
     private LispValue booleanValue(boolean value) {
         return LispValue.symbol(value ? "T" : "F");
     }
 
-
-    /// EQ: сравнение двух значений на равенство
+    ///EQ: сравнение двух значений
     private boolean equal(LispValue first, LispValue second) {
-
-        // Значения разных типов не могут быть равны
+        //значения разных типов не равны
         if (first.getType() != second.getType()) {
             return false;
         }
@@ -284,86 +269,78 @@ public class SecdMachine {
             case NUMBER -> first.getNumber().equals(second.getNumber());
             case SYMBOL -> first.getSymbol().equals(second.getSymbol());
 
-            //пустые всегда равны
+            //пустые списки равны
             case NIL -> true;
 
-            // Рекурсивное сравнение головы и хвоста списков
-            case CONS -> equal(
-                    first.getHead(), second.getHead())
-                    && equal(
-                    first.getTail(), second.getTail());
+            //сравниваем голову и хвост списков
+            case CONS -> equal(first.getHead(), second.getHead())
+                    && equal(first.getTail(), second.getTail());
 
-            // Проверка, являются ли замыкания одним объектом
+            //проверяем, одна ли это функция
             case FUNCTION -> first == second;
         };
     }
 
-
-    /// SEL: выбор ветви в зависимости от логического значения
+    ///SEL: выбор ветви по значению условия
     private void select() {
-        // Получение списков команд для истинной и ложной ветвей
+        //получаем команды обеих ветвей
         List<Integer> trueBranch = ast.getElements(nextOperand());
         List<Integer> falseBranch = ast.getElements(nextOperand());
 
-        // Извлечение результата условия из стека S
         LispValue condition = pop();
 
-        // Проверка, что условие является логическим значением T или F
+        //условие T или F
         if (condition.getType() != LispValue.Type.SYMBOL
                 || (!condition.getSymbol().equals("T")
                 && !condition.getSymbol().equals("F"))) {
             throw new IllegalArgumentException("SEL: условие должно быть T или F");
         }
 
-        // Сохранение оставшихся команд в регистре D
+        //сохраняем оставшиеся команды в D, чтобы потом к ним вернуться
         d.push(new JoinFrame(c));
 
-        // Загрузка выбранной ветви в регистр C
-        c = condition.getSymbol().equals("T")
-                ? trueBranch
-                : falseBranch;
+        //выбираем нужную ветвь
+        c = condition.getSymbol().equals("T") ? trueBranch : falseBranch;
     }
 
-
-    /// JOIN: восстановление списка команд после условного перехода
+    ///JOIN: возврат после условного перехода
     private void join() {
-        // Проверка наличия сохранённого состояния SEL в регистре D
+
+        //instanceof проверяет, сохранены ли команды после SEL
+        //если да, получаем объект frame
         if (!(d.peek() instanceof JoinFrame frame)) {
             throw new IllegalStateException("JOIN: отсутствует сохранённое состояние SEL");
         }
 
-        // Удаление сохранённого состояния из регистра D
         d.pop();
 
-        // Восстановление списка команд регистра C
+        //возвращаем сохранённые команды в C
         c = frame.control();
     }
 
-
-    /// LDF: создание замыкания из тела функции и текущего окружения
+    ///LDF: создание замыкания функции
     private void loadFunction() {
-        // Получение адреса списка команд функции
         int body = nextOperand();
 
-        //ф-ция не атом
+        //тело функции должно быть списком команд
         if (ast.isAtom(body)) {
             throw new IllegalArgumentException("LDF: ожидается список команд");
         }
 
-        // Создание замыкания и помещение его в стек S
+        //замыкание хранит тело функции и её окружение
         s.push(LispValue.function(body, e));
     }
 
-
-    /// AP и RAP: вызов функции и вызов с рекурсивным окружением
+    ///AP и RAP: вызов функции
     private void apply(boolean recursive) {
-        // Извлечение замыкания функции из стека S
+        //ф-ию из стека
         LispValue closure = pop();
 
         if (!closure.isFunction()) {
             throw new IllegalArgumentException("Ожидалось замыкание функции");
         }
 
+        //получаем аргументы, команды и окружение функции
         List<LispValue> arguments = pop().toList();
 
         List<Integer> body = ast.getElements(closure.getBody());
@@ -371,34 +348,36 @@ public class SecdMachine {
         SecdEnvironment closureEnvironment = closure.getEnvironment();
 
         if (recursive) {
-            // Проверка соответствия окружения замыкания текущему окружению
+
+            //RAP: проверяем, что функция использует текущее окружение
             if (closureEnvironment != e) {
                 throw new IllegalStateException("RAP: несовпадение рекурсивных окружений");
             }
 
-            // Заполнение временного окружения для рекурсии
+            //заполняем временное окружение
             closureEnvironment.fill(arguments);
 
-            // Сохранение регистров S, E и C в регистре D без временного окружения
+            //сохраняем регистры для возврата без временного окружения
             d.push(new ReturnFrame(s, e.getParent(), c));
 
-            e = closureEnvironment;
         } else {
-            // Сохранение текущего состояния машины в регистре D
+
+            //AP: сохраняем текущие регистры для возврата
             d.push(new ReturnFrame(s, e, c));
 
-            // Расширение окружения функции переданными аргументами
+            //добавляем аргументы в окружение функции
             e = closureEnvironment.extend(arguments);
         }
 
+        //запускаем функцию с пустым стеком и её командами
         s = new ArrayDeque<>();
         c = body;
     }
 
 
-    /// RTN: возврат из функции и восстановление регистров
+    ///RTN: возврат из функции
     private void returnFromFunction() {
-        // Проверка наличия сохранённого состояния вызова функции
+        //проверяем, что в D сохранено состояние вызова функции
         if (!(d.peek() instanceof ReturnFrame frame)) {
             throw new IllegalStateException("RTN: отсутствует состояние вызова функции");
         }
@@ -407,16 +386,19 @@ public class SecdMachine {
 
         d.pop();
 
+        //возвращаем сохранённые регистры
         s = frame.stack();
         e = frame.environment();
         c = frame.control();
 
+        //в стек
         s.push(result);
     }
 
-
-    // Форматирование значений для вывода содержимого регистров
+    ///Форматирование списка значений
     private String formatValues(Iterable<LispValue> values) {
+
+        //StringJoiner собирает строку с пробелами и скобками
         StringJoiner result = new StringJoiner(" ", "(", ")");
 
         for (LispValue value : values) {
@@ -426,33 +408,29 @@ public class SecdMachine {
         return result.toString();
     }
 
-    // Формирование строкового представления окружения E
-    private String formatEnvironment(
-            SecdEnvironment environment) {
-
+    ///Форматирование окружения E
+    private String formatEnvironment(SecdEnvironment environment) {
         StringJoiner result = new StringJoiner(" ", "(", ")");
 
         SecdEnvironment current = environment;
 
+        //перебираем подсписки окружения
         while (!current.isEmpty()) {
-            // Вывод OMEGA для незаполненного окружения или списка его значений
-            result.add(current.isDummy()
-                    ? "OMEGA"
-                    : formatValues(current.getValues()));
 
-            // Переход к родительскому окружению
+            //незаполненное окружение выводим как OMEGA
+            result.add(current.isDummy() ? "OMEGA" : formatValues(current.getValues()));
+
             current = current.getParent();
         }
 
         return result.toString();
     }
 
-    // Формирование строкового представления списка команд регистра C
+    ///Форматирование списка команд C
     private String formatControl(List<Integer> control) {
-        StringJoiner result =
-                new StringJoiner(" ", "(", ")");
+        StringJoiner result = new StringJoiner(" ", "(", ")");
 
-        // Восстановление текстового представления команд по их адресам в AST
+        //получаем текст команд по адресам в AST
         for (int address : control) {
             result.add(ast.restore(address));
         }
@@ -460,34 +438,29 @@ public class SecdMachine {
         return result.toString();
     }
 
-    // Формирование строкового представления регистра D
+    ///Форматирование сохранённых состояний D
     private String formatDump() {
         StringJoiner result = new StringJoiner(" ", "(", ")");
 
-        // Обход сохранённых состояний машины
         for (DumpFrame frame : d) {
-            // При условном переходе SEL сохраняется только регистр C
-            if (frame instanceof JoinFrame join) {
-                result.add("(C="
-                        + formatControl(join.control())
-                        + ")");
 
-                // При вызове функции AP или RAP сохраняются регистры S, E и C
-            } else if (frame instanceof ReturnFrame call) {
-                result.add("(S="
-                        + formatValues(call.stack())
-                        + " E="
-                        + formatEnvironment(call.environment())
-                        + " C="
-                        + formatControl(call.control())
-                        + ")");
+            //если состояние сохранено командой SEL, выводим C
+            if (frame instanceof JoinFrame join) {
+                result.add("(C=" + formatControl(join.control()) + ")");
+            } else {
+
+                //иначе это ReturnFrame, из которого получаем S, E и C
+                ReturnFrame call = (ReturnFrame) frame;
+
+                result.add("(S=" + formatValues(call.stack())
+                        + " E=" + formatEnvironment(call.environment())
+                        + " C=" + formatControl(call.control()) + ")");
             }
         }
 
         return result.toString();
     }
 
-    // Пошаговый вывод состояния всех четырёх регистров
     private void printState(int step, String command) {
         System.out.println("\nШаг " + step + ": " + command);
         System.out.println("S = " + formatValues(s));
